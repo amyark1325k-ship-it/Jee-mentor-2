@@ -1,0 +1,893 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0"/>
+<title>JEE Mentor — Arjun Sir</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/recharts/2.8.0/Recharts.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.2/babel.min.js"></script>
+<style>
+  *{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent;font-family:'Inter',-apple-system,BlinkMacSystemFont,sans-serif}
+  html,body,#root{height:100%;background:#070B17}
+  ::-webkit-scrollbar{width:3px;height:3px}
+  ::-webkit-scrollbar-thumb{background:rgba(255,255,255,0.08);border-radius:2px}
+  @keyframes pulse{0%,100%{opacity:.3;transform:scale(.8)}50%{opacity:1;transform:scale(1.2)}}
+  @keyframes fadeIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}}
+  input,textarea,select{font-family:inherit}
+  button{font-family:inherit}
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel">
+const {useState,useRef,useEffect,useCallback}=React;
+const {LineChart,Line,BarChart,Bar,XAxis,YAxis,Tooltip,ResponsiveContainer,RadarChart,Radar,PolarGrid,PolarAngleAxis,Cell}=Recharts;
+
+// ── localStorage helpers (true persistence) ───────────────────────
+const LS = {
+  get:(key,fb)=>{ try{ const v=localStorage.getItem(key); return v?JSON.parse(v):fb; }catch{return fb;} },
+  set:(key,val)=>{ try{ localStorage.setItem(key,JSON.stringify(val)); }catch{} },
+};
+
+// ── Date helpers ──────────────────────────────────────────────────
+const DAYS=["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
+const dateStr=(d=new Date())=>`${d.getFullYear()}_${String(d.getMonth()+1).padStart(2,'0')}_${String(d.getDate()).padStart(2,'0')}`;
+const today=()=>dateStr();
+const getHour=()=>new Date().getHours();
+const isNight=()=>getHour()>=20;
+const getLast7=()=>Array.from({length:7},(_,i)=>{const d=new Date();d.setDate(d.getDate()-(6-i));return{date:dateStr(d),label:DAYS[d.getDay()],display:`${d.getDate()}/${d.getMonth()+1}`};});
+const getLast3=()=>Array.from({length:3},(_,i)=>{const d=new Date();d.setDate(d.getDate()-(2-i));return{date:dateStr(d),label:DAYS[d.getDay()],display:`${d.getDate()}/${d.getMonth()+1}`};});
+
+// ── Constants ─────────────────────────────────────────────────────
+const SUBJECTS=[
+  {id:"phy", name:"Physics",          short:"PHY", color:"#6366F1",bg:"rgba(99,102,241,0.13)"},
+  {id:"maths",name:"Mathematics",     short:"MATH",color:"#F59E0B",bg:"rgba(245,158,11,0.13)"},
+  {id:"pchem",name:"Physical Chem.",  short:"P.CH",color:"#10B981",bg:"rgba(16,185,129,0.13)"},
+  {id:"ichem",name:"Inorganic Chem.", short:"I.CH",color:"#EC4899",bg:"rgba(236,72,153,0.13)"},
+  {id:"ochem",name:"Organic Chem.",   short:"O.CH",color:"#F97316",bg:"rgba(249,115,22,0.13)"},
+];
+const WORK_TYPES=[{key:"homework",label:"Homework"},{key:"dpp",label:"DPP"},{key:"assignment",label:"Assignment"}];
+const REV_STATUS=["Not Done","Partial","Done"];
+const REV_COLORS={"Not Done":"#EF4444","Partial":"#F59E0B","Done":"#10B981"};
+const TABS=[{icon:"💬",label:"Chat"},{icon:"📖",label:"Chapters"},{icon:"🔁",label:"Revision"},{icon:"📊",label:"Analytics"},{icon:"✅",label:"Today"},{icon:"📅",label:"Routine"},{icon:"👤",label:"Profile"}];
+const TIMES=["5:00 AM","5:30 AM","6:00 AM","6:30 AM","7:00 AM","7:30 AM","8:00 AM","8:30 AM","9:00 AM","9:30 AM","10:00 AM","10:30 AM","11:00 AM","11:30 AM","12:00 PM","12:30 PM","1:00 PM","1:30 PM","2:00 PM","2:30 PM","3:00 PM","3:30 PM","4:00 PM","4:30 PM","5:00 PM","5:30 PM","6:00 PM","6:30 PM","7:00 PM","7:30 PM","8:00 PM","8:30 PM","9:00 PM","9:30 PM","10:00 PM","10:30 PM","11:00 PM"];
+
+const C={
+  bg:"#070B17",surface:"rgba(255,255,255,0.04)",border:"rgba(255,255,255,0.08)",
+  accent:"#6366F1",accentGlow:"rgba(99,102,241,0.3)",accentSoft:"rgba(99,102,241,0.12)",
+  gold:"#F59E0B",goldSoft:"rgba(245,158,11,0.12)",green:"#10B981",greenSoft:"rgba(16,185,129,0.12)",
+  red:"#EF4444",text:"#F1F5F9",textMid:"#94A3B8",textDim:"#475569",
+};
+
+// ── AI Prompt ─────────────────────────────────────────────────────
+const buildPrompt=(profile,routine,todos,chapters,revisions)=>{
+  const chSummary=SUBJECTS.map(s=>{
+    const chs=chapters.filter(c=>c.subjectId===s.id);
+    if(!chs.length) return `${s.name}: No chapters`;
+    return `${s.name}: `+chs.map(c=>`"${c.chapter}" L${c.lectureNo} [HW:${c.homework?"✅":"⬜"} DPP:${c.dpp?"✅":"⬜"} Assign:${c.assignment?"✅":"⬜"}]`).join(", ");
+  }).join("\n");
+  const revSummary=SUBJECTS.map(s=>{
+    const r=revisions.filter(r=>r.subjectId===s.id);
+    if(!r.length) return `${s.name}: No revisions`;
+    return `${s.name}: `+r.map(r=>`"${r.chapter}" ${r.revisionCount}x [${r.status}]`).join(", ");
+  }).join("\n");
+  return `You are Arjun Sir, a warm experienced IIT JEE mentor who genuinely cares.
+
+STUDENT: ${profile.name||"Student"}, Class 11, target Under 1000 rank JEE Advanced
+Weak: ${profile.weakSubjects||"not set"} | Strong: ${profile.strongSubjects||"not set"}
+Notes: ${profile.notes||"none"}
+
+DAILY ROUTINE:
+${routine.length?routine.map(r=>`${r.time} – ${r.activity}`).join("\n"):"Not set"}
+
+TODAY'S TASKS (${new Date().toDateString()}):
+${todos.length?todos.map(t=>`${t.done?"✅":"⬜"} [${SUBJECTS.find(s=>s.id===t.subjectId)?.name||t.subjectId}] ${t.text}`).join("\n"):"None added"}
+
+CHAPTER TRACKER:
+${chSummary}
+
+REVISION TRACKER:
+${revSummary}
+
+TIME: ${isNight()?"NIGHT – ideal for night review. Ask about day, what was completed, give plan for tomorrow.":"Daytime – "+getHour()+":00"}
+
+YOUR PERSONALITY:
+- Warm like a big brother, never robotic
+- Reference their actual data (chapters, revisions, tasks) when advising
+- For 3-day/week analysis: be specific about which subjects are lagging, name exact chapters with missing HW/DPP/Assignment
+- For loneliness/motivation: acknowledge first, then inspire from a real place
+- Keep responses focused, use line breaks
+- Always end with one actionable step or belief statement`;
+};
+
+// ── Reusable components ───────────────────────────────────────────
+const Btn=({onClick,disabled,children,style={}})=>(
+  <button onClick={onClick} disabled={disabled}
+    style={{cursor:disabled?"not-allowed":"pointer",opacity:disabled?0.5:1,border:"none",outline:"none",...style}}>
+    {children}
+  </button>
+);
+
+const Card=({children,style={}})=>(
+  <div style={{background:C.surface,border:`1px solid ${C.border}`,borderRadius:13,padding:"12px 13px",...style}}>
+    {children}
+  </div>
+);
+
+const SubjectPills=({value,onChange})=>(
+  <div style={{display:"flex",gap:5,flexWrap:"wrap"}}>
+    {SUBJECTS.map(s=>(
+      <Btn key={s.id} onClick={()=>onChange(s.id)}
+        style={{padding:"5px 10px",borderRadius:14,border:`1px solid ${value===s.id?s.color+"70":C.border}`,background:value===s.id?s.bg:"transparent",color:value===s.id?s.color:C.textDim,fontSize:10,fontWeight:value===s.id?700:400,transition:"all 0.2s"}}>
+        {s.short}
+      </Btn>
+    ))}
+  </div>
+);
+
+// ── Main App ──────────────────────────────────────────────────────
+function App(){
+  const [tab,setTab]=useState(0);
+
+  // All state loaded from localStorage immediately
+  const [profile,setProfile]=useState(()=>LS.get("jee_profile",{name:"",weakSubjects:"",strongSubjects:"",notes:""}));
+  const [routine,setRoutine]=useState(()=>LS.get("jee_routine",[]));
+  const [todos,setTodos]=useState(()=>LS.get(`jee_todos_${today()}`,[])  );
+  const [chapters,setChapters]=useState(()=>LS.get("jee_chapters",[]));
+  const [revisions,setRevisions]=useState(()=>LS.get("jee_revisions",[]));
+  const [streak,setStreak]=useState(()=>{
+    const sk=LS.get("jee_streak",{count:1,lastDate:""});
+    const todayStr=new Date().toDateString();
+    if(sk.lastDate!==todayStr){
+      const yest=new Date(Date.now()-86400000).toDateString();
+      const nc=sk.lastDate===yest?sk.count+1:1;
+      const ns={count:nc,lastDate:todayStr};
+      LS.set("jee_streak",ns); return ns;
+    }
+    return sk;
+  });
+  const [messages,setMessages]=useState(()=>{
+    const saved=LS.get("jee_chat",[]);
+    if(saved.length) return saved;
+    const p=LS.get("jee_profile",{name:""});
+    const n=p.name||"";
+    const h=getHour();
+    let msg="";
+    if(n){
+      if(isNight()) msg=`Good night, ${n}! 🌙\n\nTime for your daily review. How did today go?\n\nWhich tasks did you complete? Let's look at your progress together.`;
+      else if(h<9) msg=`Good morning, ${n}! 🌅\n\nEarly start — that's the IIT topper mindset. What's your plan for today?\n\nAdd your tasks and let's crush this day! 💪`;
+      else msg=`Welcome back, ${n}! 🎓\n\nEverything is saved — your chapters, revisions, tasks, routine. Pick up right where you left off.\n\nWhat do you need today?`;
+    } else {
+      msg=`Namaste! 🙏 I'm Arjun Sir — your personal JEE mentor.\n\nI'm now running as a proper app with real storage — everything you enter is saved permanently on your device.\n\nStart by going to 👤 Profile and entering your name. Then set up your routine and add chapters!\n\nWhat do you need today?`;
+    }
+    return [{role:"assistant",content:msg}];
+  });
+
+  // Chat state
+  const [input,setInput]=useState("");
+  const [loading,setLoading]=useState(false);
+  const msgEnd=useRef(null);
+
+  // Chapter state
+  const [selSub,setSelSub]=useState("phy");
+  const [chName,setChName]=useState("");
+  const [lectNo,setLectNo]=useState("");
+  const [filterSub,setFilterSub]=useState("all");
+
+  // Revision state
+  const [revSub,setRevSub]=useState("phy");
+  const [revCh,setRevCh]=useState("");
+  const [revFilter,setRevFilter]=useState("all");
+
+  // Analytics
+  const [aiAnalysis,setAiAnalysis]=useState("");
+  const [analysisLoading,setAnalysisLoading]=useState(false);
+  const [period,setPeriod]=useState("3days");
+
+  // Today
+  const [newTodo,setNewTodo]=useState("");
+  const [todoSub,setTodoSub]=useState("phy");
+
+  // Routine
+  const [newTime,setNewTime]=useState("6:00 AM");
+  const [newAct,setNewAct]=useState("");
+
+  // Profile
+  const [editingProfile,setEditingProfile]=useState(false);
+  const [profileDraft,setProfileDraft]=useState({});
+
+  const [toast,setToast]=useState(null);
+  const [apiKey,setApiKey]=useState(()=>LS.get("jee_apikey",""));
+  const [showApiSetup,setShowApiSetup]=useState(false);
+  const [apiKeyInput,setApiKeyInput]=useState("");
+
+  // Weekly data from localStorage
+  const weeklyData=getLast7().map(d=>{
+    const dt=LS.get(`jee_todos_${d.date}`,[]);
+    return{...d,total:dt.filter(t=>t.done).length};
+  });
+
+  // Persist messages
+  useEffect(()=>{if(messages.length>0) LS.set("jee_chat",messages.slice(-80));},[messages]);
+  useEffect(()=>{msgEnd.current?.scrollIntoView({behavior:"smooth"});},[messages,loading]);
+
+  const showToast=(msg,type="success")=>{setToast({msg,type});setTimeout(()=>setToast(null),2800);};
+
+  // ── Chat ─────────────────────────────────────────────────────────
+  const send=async(text)=>{
+    const txt=(text||input).trim();
+    if(!txt||loading) return;
+    if(!apiKey){setShowApiSetup(true);return;}
+    setInput("");
+    const nm=[...messages,{role:"user",content:txt}];
+    setMessages(nm);setLoading(true);
+    try{
+      const res=await fetch("https://api.anthropic.com/v1/messages",{
+        method:"POST",
+        headers:{"Content-Type":"application/json","x-api-key":apiKey,"anthropic-version":"2023-06-01","anthropic-dangerous-direct-browser-access":"true"},
+        body:JSON.stringify({model:"claude-sonnet-4-6",max_tokens:1000,
+          system:buildPrompt(profile,routine,todos,chapters,revisions),
+          messages:nm.slice(-30).map(m=>({role:m.role,content:m.content}))})
+      });
+      const data=await res.json();
+      if(data.error){setMessages(prev=>[...prev,{role:"assistant",content:`Error: ${data.error.message}`}]);}
+      else{
+        const reply=data.content?.map(b=>b.text||"").join("")||"Couldn't respond.";
+        setMessages(prev=>[...prev,{role:"assistant",content:reply}]);
+      }
+    }catch(e){setMessages(prev=>[...prev,{role:"assistant",content:"Network error. Check connection."}]);}
+    finally{setLoading(false);}
+  };
+
+  // ── AI Analysis ──────────────────────────────────────────────────
+  const generateAnalysis=async()=>{
+    if(!apiKey){setShowApiSetup(true);return;}
+    setAnalysisLoading(true);setAiAnalysis("");
+    const subStats=SUBJECTS.map(s=>{
+      const chs=chapters.filter(c=>c.subjectId===s.id);
+      const revs=revisions.filter(r=>r.subjectId===s.id);
+      return `${s.name}: ${chs.length} chapters, HW:${chs.filter(c=>c.homework).length}/${chs.length}, DPP:${chs.filter(c=>c.dpp).length}/${chs.length}, Assign:${chs.filter(c=>c.assignment).length}/${chs.length}, Revisions:${revs.length} chapters`;
+    }).join("\n");
+    const missing=chapters.filter(c=>!c.homework||!c.dpp||!c.assignment).map(c=>{
+      const s=SUBJECTS.find(s=>s.id===c.subjectId);
+      const m=[];if(!c.homework)m.push("HW");if(!c.dpp)m.push("DPP");if(!c.assignment)m.push("Assign");
+      return `${s?.name} "${c.chapter}" L${c.lectNo}: missing ${m.join(", ")}`;
+    }).join("\n")||"All complete!";
+    const prompt=`You are Arjun Sir, warm IIT JEE mentor. Analyse student's last ${period==="3days"?"3":"7"} days.
+
+Student: ${profile.name||"Student"}, Class 11, Under 1000 JEE Advanced
+Weak: ${profile.weakSubjects||"not set"}, Strong: ${profile.strongSubjects||"not set"}
+
+SUBJECT WORK STATUS:
+${subStats}
+
+INCOMPLETE WORK:
+${missing}
+
+REVISIONS:
+${revisions.length?revisions.map(r=>{const s=SUBJECTS.find(s=>s.id===r.subjectId);return `${s?.name} "${r.chapter}": ${r.revisionCount}x, status:${r.status}`;}).join("\n"):"None tracked yet"}
+
+Give specific, warm analysis:
+1. What went well (be specific)
+2. What needs urgent attention (name subjects, chapters, missing work)
+3. Concrete plan for next ${period==="3days"?"3":"7"} days
+4. One honest motivational truth
+
+Under 280 words. Use line breaks.`;
+    try{
+      const res=await fetch("https://api.anthropic.com/v1/messages",{
+        method:"POST",
+        headers:{"Content-Type":"application/json","x-api-key":apiKey,"anthropic-version":"2023-06-01","anthropic-dangerous-direct-browser-access":"true"},
+        body:JSON.stringify({model:"claude-sonnet-4-6",max_tokens:700,messages:[{role:"user",content:prompt}]})
+      });
+      const data=await res.json();
+      setAiAnalysis(data.content?.map(b=>b.text||"").join("")||"Could not generate analysis.");
+    }catch{setAiAnalysis("Network error.");}
+    finally{setAnalysisLoading(false);}
+  };
+
+  // ── Data operations ───────────────────────────────────────────────
+  const saveProfile=(p)=>{setProfile(p);LS.set("jee_profile",p);};
+  const saveChapters=(c)=>{setChapters(c);LS.set("jee_chapters",c);};
+  const saveRevisions=(r)=>{setRevisions(r);LS.set("jee_revisions",r);};
+  const saveTodos=(t)=>{setTodos(t);LS.set(`jee_todos_${today()}`,t);};
+  const saveRoutine=(r)=>{setRoutine(r);LS.set("jee_routine",r);};
+
+  const addChapter=()=>{
+    if(!chName.trim()||!lectNo.trim()) return;
+    const item={id:Date.now(),subjectId:selSub,chapter:chName.trim(),lectureNo:lectNo.trim(),homework:false,dpp:false,assignment:false,addedDate:today()};
+    saveChapters([...chapters,item]);setChName("");setLectNo("");showToast("Chapter added!");
+  };
+  const toggleWork=(id,field)=>saveChapters(chapters.map(c=>c.id===id?{...c,[field]:!c[field]}:c));
+  const removeChapter=(id)=>saveChapters(chapters.filter(c=>c.id!==id));
+
+  const addRevision=()=>{
+    if(!revCh.trim()) return;
+    const existing=revisions.find(r=>r.subjectId===revSub&&r.chapter.toLowerCase()===revCh.trim().toLowerCase());
+    if(existing){
+      saveRevisions(revisions.map(r=>r.id===existing.id?{...r,revisionCount:r.revisionCount+1,lastRevised:today(),status:"Done"}:r));
+      showToast(`Revision ${existing.revisionCount+1} logged!`);
+    }else{
+      saveRevisions([...revisions,{id:Date.now(),subjectId:revSub,chapter:revCh.trim(),revisionCount:1,lastRevised:today(),status:"Done"}]);
+      showToast("Revision tracked!");
+    }
+    setRevCh("");
+  };
+  const updateRevStatus=(id,status)=>saveRevisions(revisions.map(r=>r.id===id?{...r,status}:r));
+  const removeRevision=(id)=>saveRevisions(revisions.filter(r=>r.id!==id));
+
+  const addTodo=()=>{
+    if(!newTodo.trim()) return;
+    saveTodos([...todos,{id:Date.now(),text:newTodo.trim(),subjectId:todoSub,done:false}]);
+    setNewTodo("");showToast("Task added!");
+  };
+  const toggleTodo=(id)=>saveTodos(todos.map(t=>t.id===id?{...t,done:!t.done}:t));
+  const removeTodo=(id)=>saveTodos(todos.filter(t=>t.id!==id));
+
+  const addRoutine=()=>{
+    if(!newAct.trim()) return;
+    const toMin=t=>{const[tm,p]=t.split(" ");let[h,m]=tm.split(":").map(Number);if(p==="PM"&&h!==12)h+=12;if(p==="AM"&&h===12)h=0;return h*60+m;};
+    const sorted=[...routine,{id:Date.now(),time:newTime,activity:newAct.trim()}].sort((a,b)=>toMin(a.time)-toMin(b.time));
+    saveRoutine(sorted);setNewAct("");showToast("Routine updated!");
+  };
+  const removeRoutine=(id)=>saveRoutine(routine.filter(r=>r.id!==id));
+
+  const fmt=(t)=>t.split("\n").map((l,i,a)=>React.createElement(React.Fragment,{key:i},[l,i<a.length-1?React.createElement("br",{key:"br"+i}):null]));
+
+  const completedCount=todos.filter(t=>t.done).length;
+  const progress=todos.length>0?Math.round(completedCount/todos.length*100):0;
+
+  const subjectCompStats=SUBJECTS.map(s=>{
+    const chs=chapters.filter(c=>c.subjectId===s.id);
+    if(!chs.length) return{s,total:0,hw:0,dpp:0,assign:0,pct:0};
+    const hw=chs.filter(c=>c.homework).length,dpp=chs.filter(c=>c.dpp).length,assign=chs.filter(c=>c.assignment).length;
+    return{s,total:chs.length,hw,dpp,assign,pct:Math.round(((hw+dpp+assign)/(chs.length*3))*100)};
+  });
+
+  // ── Render ────────────────────────────────────────────────────────
+  return (
+    <div style={{minHeight:"100vh",background:C.bg,display:"flex",flexDirection:"column",alignItems:"center"}}>
+
+      {/* Toast */}
+      {toast&&(
+        <div style={{position:"fixed",top:18,left:"50%",transform:"translateX(-50%)",zIndex:9999,background:toast.type==="success"?C.green:C.red,color:"#fff",padding:"9px 20px",borderRadius:12,fontSize:13,fontWeight:600,boxShadow:"0 4px 24px rgba(0,0,0,0.5)",whiteSpace:"nowrap",animation:"fadeIn 0.2s ease"}}>
+          {toast.msg}
+        </div>
+      )}
+
+      {/* API Key Setup Modal */}
+      {showApiSetup&&(
+        <div style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.85)",zIndex:9998,display:"flex",alignItems:"center",justifyContent:"center",padding:"20px"}}>
+          <div style={{background:"#111827",border:`1px solid ${C.border}`,borderRadius:18,padding:"24px 20px",width:"100%",maxWidth:400}}>
+            <div style={{fontSize:22,textAlign:"center",marginBottom:8}}>🔑</div>
+            <div style={{color:C.text,fontWeight:700,fontSize:16,textAlign:"center",marginBottom:6}}>Enter Anthropic API Key</div>
+            <div style={{color:C.textMid,fontSize:12,textAlign:"center",marginBottom:16,lineHeight:1.6}}>
+              To use Arjun Sir's AI responses, you need a free API key from Anthropic.<br/>
+              Get it at <span style={{color:C.accent}}>console.anthropic.com</span><br/>
+              Your key is saved only on your device.
+            </div>
+            <input value={apiKeyInput} onChange={e=>setApiKeyInput(e.target.value)} placeholder="sk-ant-api03-..."
+              style={{width:"100%",background:"#1E293B",border:`1px solid ${C.border}`,borderRadius:9,color:C.text,fontSize:13,padding:"10px 12px",outline:"none",marginBottom:10}}/>
+            <div style={{display:"flex",gap:8}}>
+              <Btn onClick={()=>{if(apiKeyInput.trim()){setApiKey(apiKeyInput.trim());LS.set("jee_apikey",apiKeyInput.trim());setShowApiSetup(false);showToast("API Key saved!");}}}
+                style={{flex:1,background:"linear-gradient(135deg,#6366F1,#8B5CF6)",borderRadius:9,color:"#fff",fontSize:13,fontWeight:600,padding:"10px"}}>
+                Save Key
+              </Btn>
+              <Btn onClick={()=>setShowApiSetup(false)}
+                style={{flex:1,background:C.surface,border:`1px solid ${C.border}`,borderRadius:9,color:C.textMid,fontSize:13,padding:"10px"}}>
+                Cancel
+              </Btn>
+            </div>
+            {apiKey&&<div style={{color:C.green,fontSize:11,textAlign:"center",marginTop:10}}>✓ Key already saved. Enter new one to replace.</div>}
+          </div>
+        </div>
+      )}
+
+      <div style={{width:"100%",maxWidth:760,display:"flex",flexDirection:"column",minHeight:"100vh",paddingBottom:76}}>
+
+        {/* ── Header ── */}
+        <div style={{padding:"12px 13px 0",position:"sticky",top:0,zIndex:100,background:C.bg}}>
+          <div style={{background:C.surface,border:`1px solid ${C.border}`,borderRadius:15,padding:"11px 13px",display:"flex",alignItems:"center",justifyContent:"space-between"}}>
+            <div style={{display:"flex",alignItems:"center",gap:10}}>
+              <div style={{width:40,height:40,borderRadius:"50%",background:"linear-gradient(135deg,#6366F1,#8B5CF6)",display:"flex",alignItems:"center",justifyContent:"center",fontSize:17,boxShadow:`0 0 16px ${C.accentGlow}`,flexShrink:0}}>🎓</div>
+              <div>
+                <div style={{color:C.text,fontWeight:700,fontSize:14,lineHeight:1}}>Arjun Sir</div>
+                <div style={{color:C.textMid,fontSize:10,marginTop:3}}>{profile.name?`Mentoring ${profile.name}`:"Your JEE Mentor"} · IIT Alumni</div>
+              </div>
+            </div>
+            <div style={{display:"flex",gap:6,alignItems:"center"}}>
+              {!apiKey&&(
+                <Btn onClick={()=>{setApiKeyInput("");setShowApiSetup(true);}}
+                  style={{padding:"4px 9px",borderRadius:14,border:`1px solid rgba(239,68,68,0.4)`,background:"rgba(239,68,68,0.1)",color:"#FCA5A5",fontSize:10,fontWeight:600}}>
+                  🔑 Setup AI
+                </Btn>
+              )}
+              {isNight()&&todos.length>0&&(
+                <Btn onClick={()=>{setTab(0);setTimeout(()=>send("Let's do my night review for today."),100);}}
+                  style={{padding:"4px 9px",borderRadius:14,border:`1px solid rgba(245,158,11,0.4)`,background:C.goldSoft,color:C.gold,fontSize:10,fontWeight:600}}>
+                  🌙 Review
+                </Btn>
+              )}
+              <div style={{background:C.accentSoft,border:`1px solid rgba(99,102,241,0.3)`,borderRadius:14,padding:"3px 9px",color:"#A5B4FC",fontSize:10,fontWeight:600}}>🔥 {streak.count}d</div>
+            </div>
+          </div>
+
+          {/* Subject overview */}
+          <div style={{display:"flex",gap:5,marginTop:7,overflowX:"auto",paddingBottom:2,scrollbarWidth:"none"}}>
+            {SUBJECTS.map(s=>{
+              const stat=subjectCompStats.find(x=>x.s.id===s.id);
+              return(
+                <div key={s.id} style={{background:s.bg,border:`1px solid ${s.color}35`,borderRadius:10,padding:"5px 9px",flexShrink:0,textAlign:"center",minWidth:60}}>
+                  <div style={{color:s.color,fontSize:9,fontWeight:700}}>{s.short}</div>
+                  <div style={{color:C.text,fontSize:13,fontWeight:800,marginTop:1}}>{stat?.pct||0}%</div>
+                  <div style={{color:C.textDim,fontSize:9,marginTop:1}}>{stat?.total||0}ch</div>
+                </div>
+              );
+            })}
+          </div>
+
+          {todos.length>0&&(
+            <div style={{marginTop:6,background:C.surface,border:`1px solid ${C.border}`,borderRadius:10,padding:"7px 11px"}}>
+              <div style={{display:"flex",justifyContent:"space-between",marginBottom:4}}>
+                <span style={{color:C.textMid,fontSize:11}}>Today's Tasks</span>
+                <span style={{color:progress===100?C.green:C.gold,fontSize:11,fontWeight:700}}>{completedCount}/{todos.length} · {progress}%</span>
+              </div>
+              <div style={{height:3,background:"rgba(255,255,255,0.06)",borderRadius:2,overflow:"hidden"}}>
+                <div style={{height:"100%",width:`${progress}%`,background:progress===100?`linear-gradient(90deg,${C.green},#34D399)`:`linear-gradient(90deg,#6366F1,#8B5CF6)`,transition:"width 0.4s"}}/>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* ── Content ── */}
+        <div style={{flex:1,padding:"10px 13px 0",overflowY:"auto"}}>
+
+          {/* ══ CHAT ══ */}
+          {tab===0&&(
+            <div style={{display:"flex",flexDirection:"column",height:"calc(100vh - 320px)",minHeight:280}}>
+              {!apiKey&&(
+                <div style={{background:"rgba(239,68,68,0.08)",border:`1px solid rgba(239,68,68,0.2)`,borderRadius:11,padding:"11px 13px",marginBottom:10}}>
+                  <div style={{color:"#FCA5A5",fontSize:13,fontWeight:600}}>🔑 AI not connected yet</div>
+                  <div style={{color:C.textMid,fontSize:12,marginTop:3}}>Tap "Setup AI" in the header to enter your Anthropic API key. All other features (chapters, revisions, tasks) work without it!</div>
+                </div>
+              )}
+              <div style={{flex:1,overflowY:"auto",display:"flex",flexDirection:"column",gap:11,scrollbarWidth:"thin",scrollbarColor:"rgba(255,255,255,0.06) transparent"}}>
+                {messages.map((m,i)=>(
+                  <div key={i} style={{display:"flex",justifyContent:m.role==="user"?"flex-end":"flex-start",alignItems:"flex-start",gap:7,animation:"fadeIn 0.2s ease"}}>
+                    {m.role==="assistant"&&<div style={{width:28,height:28,borderRadius:"50%",background:"linear-gradient(135deg,#6366F1,#8B5CF6)",display:"flex",alignItems:"center",justifyContent:"center",fontSize:12,flexShrink:0,marginTop:2}}>🎓</div>}
+                    <div style={{maxWidth:"78%",background:m.role==="user"?"linear-gradient(135deg,#6366F1,#8B5CF6)":C.surface,border:m.role==="user"?"none":`1px solid ${C.border}`,borderRadius:m.role==="user"?"14px 14px 4px 14px":"4px 14px 14px 14px",padding:"10px 13px",color:C.text,fontSize:13,lineHeight:1.7}}>
+                      {fmt(m.content)}
+                    </div>
+                    {m.role==="user"&&<div style={{width:28,height:28,borderRadius:"50%",background:"rgba(255,255,255,0.08)",display:"flex",alignItems:"center",justifyContent:"center",fontSize:12,flexShrink:0,marginTop:2}}>👨‍🎓</div>}
+                  </div>
+                ))}
+                {loading&&(
+                  <div style={{display:"flex",alignItems:"center",gap:8}}>
+                    <div style={{width:28,height:28,borderRadius:"50%",background:"linear-gradient(135deg,#6366F1,#8B5CF6)",display:"flex",alignItems:"center",justifyContent:"center",fontSize:12}}>🎓</div>
+                    <div style={{background:C.surface,border:`1px solid ${C.border}`,borderRadius:"4px 14px 14px 14px",padding:"10px 14px",display:"flex",gap:4,alignItems:"center"}}>
+                      {[0,1,2].map(d=><div key={d} style={{width:6,height:6,borderRadius:"50%",background:"#6366F1",animation:`pulse 1.2s ease-in-out ${d*0.2}s infinite`}}/>)}
+                    </div>
+                  </div>
+                )}
+                <div ref={msgEnd}/>
+              </div>
+              <div style={{marginTop:8,display:"flex",gap:5,overflowX:"auto",paddingBottom:4,scrollbarWidth:"none"}}>
+                {[{l:"🌅 Morning",t:"Good morning Arjun Sir!"},{l:"😔 Feeling Low",t:"I'm feeling demotivated today."},{l:"🌙 Night Review",t:"Let's do my night review."},{l:"📊 Analyse 3 Days",t:"Analyse my last 3 days work in all 5 subjects and tell me how to improve."},{l:"📚 Doubt",t:"I have a doubt, please help."},{l:"🎯 Strategy",t:"How do I reach under 1000 rank?"}].map((p,i)=>(
+                  <Btn key={i} onClick={()=>send(p.t)} disabled={loading}
+                    style={{padding:"5px 10px",borderRadius:16,border:`1px solid ${C.border}`,background:C.surface,color:C.textMid,fontSize:10,whiteSpace:"nowrap"}}>
+                    {p.l}
+                  </Btn>
+                ))}
+              </div>
+              <div style={{marginTop:6,display:"flex",gap:6,alignItems:"flex-end",background:C.surface,border:`1px solid ${C.border}`,borderRadius:12,padding:"7px 8px"}}>
+                <textarea value={input} onChange={e=>setInput(e.target.value)}
+                  onKeyDown={e=>{if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();send();}}}
+                  placeholder="Ask anything — doubts, plans, how you feel..."
+                  rows={1} style={{flex:1,background:"transparent",border:"none",outline:"none",color:C.text,fontSize:13,resize:"none",lineHeight:1.5,minHeight:20,maxHeight:80,scrollbarWidth:"none"}}
+                  onInput={e=>{e.target.style.height="auto";e.target.style.height=Math.min(e.target.scrollHeight,80)+"px";}}/>
+                <Btn onClick={()=>send()} disabled={loading||!input.trim()}
+                  style={{width:31,height:31,borderRadius:8,background:!loading&&input.trim()?"linear-gradient(135deg,#6366F1,#8B5CF6)":"rgba(99,102,241,0.2)",display:"flex",alignItems:"center",justifyContent:"center",fontSize:13,flexShrink:0}}>
+                  ➤
+                </Btn>
+              </div>
+              <Btn onClick={()=>{const w=[{role:"assistant",content:"Fresh start! How can I help?"}];setMessages(w);LS.set("jee_chat",w);}}
+                style={{marginTop:4,background:"none",color:C.textDim,fontSize:10,textAlign:"center"}}>
+                Clear chat
+              </Btn>
+            </div>
+          )}
+
+          {/* ══ CHAPTERS ══ */}
+          {tab===1&&(
+            <div style={{display:"flex",flexDirection:"column",gap:12}}>
+              <div><div style={{color:C.text,fontWeight:700,fontSize:15}}>Chapter Tracker</div><div style={{color:C.textMid,fontSize:12,marginTop:2}}>Track Homework, DPP & Assignment per lecture</div></div>
+
+              <Card>
+                <div style={{color:C.textMid,fontSize:10,fontWeight:700,letterSpacing:"0.05em",marginBottom:9}}>ADD NEW CHAPTER</div>
+                <SubjectPills value={selSub} onChange={setSelSub}/>
+                <div style={{display:"flex",gap:7,marginTop:9,marginBottom:7}}>
+                  <input value={chName} onChange={e=>setChName(e.target.value)} onKeyDown={e=>e.key==="Enter"&&addChapter()} placeholder="Chapter name"
+                    style={{flex:2,background:"#0F1829",border:`1px solid ${C.border}`,borderRadius:8,color:C.text,fontSize:12,padding:"8px 10px",outline:"none"}}/>
+                  <input value={lectNo} onChange={e=>setLectNo(e.target.value)} onKeyDown={e=>e.key==="Enter"&&addChapter()} placeholder="Lec No."
+                    style={{flex:1,background:"#0F1829",border:`1px solid ${C.border}`,borderRadius:8,color:C.text,fontSize:12,padding:"8px 10px",outline:"none"}}/>
+                </div>
+                <Btn onClick={addChapter} style={{width:"100%",background:"linear-gradient(135deg,#6366F1,#8B5CF6)",borderRadius:8,color:"#fff",fontSize:13,fontWeight:600,padding:"9px"}}>+ Add Chapter</Btn>
+              </Card>
+
+              {/* Filter */}
+              <div style={{display:"flex",gap:5,flexWrap:"wrap"}}>
+                {["all",...SUBJECTS.map(s=>s.id)].map(id=>{
+                  const s=SUBJECTS.find(s=>s.id===id);
+                  const active=filterSub===id;
+                  return <Btn key={id} onClick={()=>setFilterSub(id)} style={{padding:"4px 10px",borderRadius:13,border:`1px solid ${active?(s?.color||C.accent)+"60":C.border}`,background:active?(s?.bg||C.accentSoft):"transparent",color:active?(s?.color||C.accent):C.textDim,fontSize:10,fontWeight:active?700:400}}>{s?s.short:"All"}</Btn>;
+                })}
+              </div>
+
+              {SUBJECTS.filter(s=>filterSub==="all"||s.id===filterSub).map(s=>{
+                const chs=chapters.filter(c=>c.subjectId===s.id);
+                if(!chs.length) return null;
+                return(
+                  <div key={s.id}>
+                    <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:7}}>
+                      <span style={{color:s.color,fontWeight:700,fontSize:13}}>{s.name}</span>
+                      <span style={{color:C.textDim,fontSize:10}}>HW {chs.filter(c=>c.homework).length} · DPP {chs.filter(c=>c.dpp).length} · Assign {chs.filter(c=>c.assignment).length} of {chs.length}</span>
+                    </div>
+                    {chs.map(c=>{
+                      const done=c.homework&&c.dpp&&c.assignment;
+                      return(
+                        <div key={c.id} style={{background:done?"rgba(16,185,129,0.05)":C.surface,border:`1px solid ${done?"rgba(16,185,129,0.2)":C.border}`,borderRadius:12,padding:"10px 12px",marginBottom:7,animation:"fadeIn 0.2s"}}>
+                          <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",marginBottom:9}}>
+                            <div>
+                              <div style={{color:C.text,fontSize:13,fontWeight:600}}>{c.chapter}</div>
+                              <div style={{color:s.color,fontSize:10,marginTop:2}}>Lecture {c.lectureNo}</div>
+                            </div>
+                            <div style={{display:"flex",gap:7,alignItems:"center"}}>
+                              {done&&<span style={{color:C.green,fontSize:10,fontWeight:700}}>✓ Done</span>}
+                              <Btn onClick={()=>removeChapter(c.id)} style={{background:"none",color:C.textDim,fontSize:15,padding:"0 2px"}}>×</Btn>
+                            </div>
+                          </div>
+                          <div style={{display:"flex",gap:6}}>
+                            {WORK_TYPES.map(wt=>(
+                              <Btn key={wt.key} onClick={()=>toggleWork(c.id,wt.key)}
+                                style={{flex:1,padding:"7px 4px",borderRadius:8,border:`1px solid ${c[wt.key]?s.color+"60":C.border}`,background:c[wt.key]?s.bg:"transparent",color:c[wt.key]?s.color:C.textDim,fontSize:10,fontWeight:c[wt.key]?700:400,transition:"all 0.2s",display:"flex",alignItems:"center",justifyContent:"center",gap:3}}>
+                                {c[wt.key]?"✓ ":""}{wt.label}
+                              </Btn>
+                            ))}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                );
+              })}
+              {chapters.filter(c=>filterSub==="all"||c.subjectId===filterSub).length===0&&(
+                <div style={{textAlign:"center",color:C.textDim,fontSize:13,padding:"32px 0"}}>No chapters yet.<br/>Add a chapter above to start tracking!</div>
+              )}
+            </div>
+          )}
+
+          {/* ══ REVISION ══ */}
+          {tab===2&&(
+            <div style={{display:"flex",flexDirection:"column",gap:12}}>
+              <div><div style={{color:C.text,fontWeight:700,fontSize:15}}>Revision Tracker</div><div style={{color:C.textMid,fontSize:12,marginTop:2}}>Track how many times you've revised each chapter</div></div>
+              <Card>
+                <div style={{color:C.textMid,fontSize:10,fontWeight:700,letterSpacing:"0.05em",marginBottom:9}}>LOG A REVISION</div>
+                <SubjectPills value={revSub} onChange={setRevSub}/>
+                <div style={{display:"flex",gap:7,marginTop:9}}>
+                  <input value={revCh} onChange={e=>setRevCh(e.target.value)} onKeyDown={e=>e.key==="Enter"&&addRevision()} placeholder="Chapter name (e.g. Logarithm)"
+                    style={{flex:1,background:"#0F1829",border:`1px solid ${C.border}`,borderRadius:8,color:C.text,fontSize:12,padding:"8px 10px",outline:"none"}}/>
+                  <Btn onClick={addRevision} style={{background:"linear-gradient(135deg,#6366F1,#8B5CF6)",borderRadius:8,color:"#fff",fontSize:18,fontWeight:700,padding:"0 14px"}}>+</Btn>
+                </div>
+                <div style={{color:C.textDim,fontSize:11,marginTop:7}}>Tip: Enter the same chapter again → revision count goes up automatically</div>
+              </Card>
+
+              <div style={{display:"flex",gap:5,flexWrap:"wrap"}}>
+                {["all",...SUBJECTS.map(s=>s.id)].map(id=>{
+                  const s=SUBJECTS.find(s=>s.id===id);const active=revFilter===id;
+                  return <Btn key={id} onClick={()=>setRevFilter(id)} style={{padding:"4px 10px",borderRadius:13,border:`1px solid ${active?(s?.color||C.accent)+"60":C.border}`,background:active?(s?.bg||C.accentSoft):"transparent",color:active?(s?.color||C.accent):C.textDim,fontSize:10,fontWeight:active?700:400}}>{s?s.short:"All"}</Btn>;
+                })}
+              </div>
+
+              {SUBJECTS.filter(s=>revFilter==="all"||s.id===revFilter).map(s=>{
+                const revs=revisions.filter(r=>r.subjectId===s.id);
+                if(!revs.length) return null;
+                return(
+                  <div key={s.id}>
+                    <div style={{color:s.color,fontWeight:700,fontSize:13,marginBottom:7}}>{s.name} · {revs.length} chapters</div>
+                    {revs.map(r=>(
+                      <div key={r.id} style={{background:C.surface,border:`1px solid ${C.border}`,borderRadius:12,padding:"10px 12px",marginBottom:7}}>
+                        <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start"}}>
+                          <div>
+                            <div style={{color:C.text,fontSize:13,fontWeight:600}}>{r.chapter}</div>
+                            <div style={{display:"flex",gap:8,marginTop:3,alignItems:"center"}}>
+                              <span style={{color:s.color,fontSize:11,fontWeight:700}}>🔁 {r.revisionCount}x</span>
+                              <span style={{color:C.textDim,fontSize:10}}>Last: {r.lastRevised?.replace(/_/g,"/")||"—"}</span>
+                            </div>
+                          </div>
+                          <Btn onClick={()=>removeRevision(r.id)} style={{background:"none",color:C.textDim,fontSize:15,padding:"0 2px"}}>×</Btn>
+                        </div>
+                        <div style={{display:"flex",gap:5,marginTop:9}}>
+                          {REV_STATUS.map(st=>(
+                            <Btn key={st} onClick={()=>updateRevStatus(r.id,st)}
+                              style={{flex:1,padding:"6px 4px",borderRadius:7,border:`1px solid ${r.status===st?REV_COLORS[st]+"60":C.border}`,background:r.status===st?REV_COLORS[st]+"18":"transparent",color:r.status===st?REV_COLORS[st]:C.textDim,fontSize:10,fontWeight:r.status===st?700:400,transition:"all 0.2s"}}>
+                              {st}
+                            </Btn>
+                          ))}
+                        </div>
+                        <div style={{marginTop:9}}>
+                          <div style={{display:"flex",gap:3}}>
+                            {Array.from({length:10}).map((_,i)=>(
+                              <div key={i} style={{flex:1,height:4,borderRadius:2,background:i<r.revisionCount?s.color:"rgba(255,255,255,0.07)",opacity:i<r.revisionCount?0.6+i*0.04:1}}/>
+                            ))}
+                          </div>
+                          <div style={{color:C.textDim,fontSize:9,marginTop:3}}>{r.revisionCount}/10 · {r.revisionCount<3?"Needs more revision":r.revisionCount<6?"Good progress":"Excellent!"}</div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                );
+              })}
+              {revisions.filter(r=>revFilter==="all"||r.subjectId===revFilter).length===0&&(
+                <div style={{textAlign:"center",color:C.textDim,fontSize:13,padding:"32px 0"}}>No revisions logged yet.<br/>Add one above!</div>
+              )}
+            </div>
+          )}
+
+          {/* ══ ANALYTICS ══ */}
+          {tab===3&&(
+            <div style={{display:"flex",flexDirection:"column",gap:14}}>
+              <div style={{display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+                <div><div style={{color:C.text,fontWeight:700,fontSize:15}}>Analytics</div><div style={{color:C.textMid,fontSize:12,marginTop:2}}>Work & revision overview</div></div>
+                <div style={{display:"flex",gap:5}}>
+                  {[{v:"3days",l:"3 Days"},{v:"7days",l:"7 Days"}].map(o=>(
+                    <Btn key={o.v} onClick={()=>setPeriod(o.v)} style={{padding:"4px 10px",borderRadius:13,border:`1px solid ${period===o.v?C.accent+"60":C.border}`,background:period===o.v?C.accentSoft:"transparent",color:period===o.v?C.accent:C.textDim,fontSize:10,fontWeight:600}}>{o.l}</Btn>
+                  ))}
+                </div>
+              </div>
+
+              {/* Summary cards */}
+              <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:8}}>
+                {[
+                  {l:"Total Chapters",v:chapters.length,c:C.accent},
+                  {l:"Total Revisions",v:revisions.reduce((a,r)=>a+r.revisionCount,0),c:C.green},
+                  {l:"Pending Work",v:chapters.filter(c=>!c.homework||!c.dpp||!c.assignment).length,c:C.gold},
+                ].map((x,i)=>(
+                  <Card key={i} style={{textAlign:"center",padding:"11px 8px"}}>
+                    <div style={{color:C.textDim,fontSize:9,marginBottom:4}}>{x.l}</div>
+                    <div style={{color:x.c,fontWeight:800,fontSize:20,lineHeight:1}}>{x.v}</div>
+                  </Card>
+                ))}
+              </div>
+
+              {/* Chapter completion bars */}
+              <Card>
+                <div style={{color:C.text,fontSize:13,fontWeight:600,marginBottom:12}}>Chapter Work Completion</div>
+                {subjectCompStats.map(({s,total,hw,dpp,assign,pct})=>(
+                  <div key={s.id} style={{marginBottom:12}}>
+                    <div style={{display:"flex",justifyContent:"space-between",marginBottom:4}}>
+                      <span style={{color:s.color,fontSize:12,fontWeight:600}}>{s.name}</span>
+                      <span style={{color:C.textMid,fontSize:10}}>{total>0?`HW ${hw} · DPP ${dpp} · Assign ${assign} / ${total}`:"No chapters"}</span>
+                    </div>
+                    <div style={{height:5,background:"rgba(255,255,255,0.06)",borderRadius:3,overflow:"hidden"}}>
+                      <div style={{height:"100%",width:`${pct}%`,background:s.color,borderRadius:3,transition:"width 0.5s ease"}}/>
+                    </div>
+                    {total>0&&<div style={{color:C.textDim,fontSize:9,marginTop:2}}>{pct}% complete</div>}
+                  </div>
+                ))}
+              </Card>
+
+              {/* Daily tasks line chart */}
+              <Card>
+                <div style={{color:C.text,fontSize:13,fontWeight:600,marginBottom:10}}>Daily Tasks (Last 7 Days)</div>
+                <ResponsiveContainer width="100%" height={130}>
+                  <LineChart data={weeklyData.map(d=>({day:d.label,Tasks:d.total||0}))}>
+                    <XAxis dataKey="day" tick={{fill:C.textDim,fontSize:10}} axisLine={false} tickLine={false}/>
+                    <YAxis tick={{fill:C.textDim,fontSize:9}} axisLine={false} tickLine={false} width={20}/>
+                    <Tooltip contentStyle={{background:"#1A2035",border:`1px solid ${C.border}`,borderRadius:8,fontSize:11,color:C.text}}/>
+                    <Line type="monotone" dataKey="Tasks" stroke="#6366F1" strokeWidth={2.5} dot={{fill:"#6366F1",r:3,strokeWidth:0}} activeDot={{r:5,fill:"#8B5CF6"}}/>
+                  </LineChart>
+                </ResponsiveContainer>
+              </Card>
+
+              {/* Revision bar chart */}
+              {revisions.length>0&&(
+                <Card>
+                  <div style={{color:C.text,fontSize:13,fontWeight:600,marginBottom:10}}>Total Revisions per Subject</div>
+                  <ResponsiveContainer width="100%" height={130}>
+                    <BarChart data={SUBJECTS.map(s=>({name:s.short,Revisions:revisions.filter(r=>r.subjectId===s.id).reduce((a,r)=>a+r.revisionCount,0),fill:s.color}))}>
+                      <XAxis dataKey="name" tick={{fill:C.textDim,fontSize:10}} axisLine={false} tickLine={false}/>
+                      <YAxis tick={{fill:C.textDim,fontSize:9}} axisLine={false} tickLine={false} width={20}/>
+                      <Tooltip contentStyle={{background:"#1A2035",border:`1px solid ${C.border}`,borderRadius:8,fontSize:11,color:C.text}}/>
+                      <Bar dataKey="Revisions" radius={[4,4,0,0]}>
+                        {SUBJECTS.map(s=><Cell key={s.id} fill={s.color}/>)}
+                      </Bar>
+                    </BarChart>
+                  </ResponsiveContainer>
+                </Card>
+              )}
+
+              {/* Radar */}
+              <Card>
+                <div style={{color:C.text,fontSize:13,fontWeight:600,marginBottom:4}}>Balance Radar</div>
+                <div style={{color:C.textMid,fontSize:11,marginBottom:8}}>Chapters tracked vs revisions per subject</div>
+                <ResponsiveContainer width="100%" height={190}>
+                  <RadarChart data={SUBJECTS.map(s=>({sub:s.short,Chapters:chapters.filter(c=>c.subjectId===s.id).length,Revisions:revisions.filter(r=>r.subjectId===s.id).length}))}>
+                    <PolarGrid stroke="rgba(255,255,255,0.07)"/>
+                    <PolarAngleAxis dataKey="sub" tick={{fill:C.textMid,fontSize:10}}/>
+                    <Radar name="Chapters" dataKey="Chapters" stroke="#6366F1" fill="#6366F1" fillOpacity={0.2} strokeWidth={2}/>
+                    <Radar name="Revisions" dataKey="Revisions" stroke="#10B981" fill="#10B981" fillOpacity={0.15} strokeWidth={2}/>
+                  </RadarChart>
+                </ResponsiveContainer>
+                <div style={{display:"flex",gap:14,justifyContent:"center",marginTop:4}}>
+                  {[{c:"#6366F1",l:"Chapters"},{c:"#10B981",l:"Revisions"}].map(x=>(
+                    <div key={x.l} style={{display:"flex",gap:5,alignItems:"center"}}><div style={{width:8,height:8,borderRadius:2,background:x.c}}/><span style={{color:C.textDim,fontSize:10}}>{x.l}</span></div>
+                  ))}
+                </div>
+              </Card>
+
+              {/* Pending work */}
+              {chapters.some(c=>!c.homework||!c.dpp||!c.assignment)&&(
+                <div style={{background:"rgba(239,68,68,0.06)",border:`1px solid rgba(239,68,68,0.18)`,borderRadius:13,padding:"13px 12px"}}>
+                  <div style={{color:C.red,fontSize:13,fontWeight:700,marginBottom:8}}>⚠️ Pending Work</div>
+                  {chapters.filter(c=>!c.homework||!c.dpp||!c.assignment).map(c=>{
+                    const s=SUBJECTS.find(s=>s.id===c.subjectId);
+                    const m=[];if(!c.homework)m.push("HW");if(!c.dpp)m.push("DPP");if(!c.assignment)m.push("Assign");
+                    return(
+                      <div key={c.id} style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:5}}>
+                        <span style={{color:C.text,fontSize:12}}>{s?.name} — {c.chapter} (L{c.lectureNo})</span>
+                        <span style={{color:C.red,fontSize:11,fontWeight:600}}>{m.join(", ")}</span>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* AI Analysis */}
+              <div style={{background:C.accentSoft,border:`1px solid rgba(99,102,241,0.2)`,borderRadius:13,padding:"13px 12px"}}>
+                <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:aiAnalysis||analysisLoading?10:0}}>
+                  <div>
+                    <div style={{color:C.text,fontSize:13,fontWeight:600}}>🎓 Arjun Sir's {period==="3days"?"3-Day":"7-Day"} Analysis</div>
+                    <div style={{color:C.textMid,fontSize:11,marginTop:2}}>AI-powered personalised feedback</div>
+                  </div>
+                  <Btn onClick={generateAnalysis} disabled={analysisLoading||!apiKey}
+                    style={{background:"linear-gradient(135deg,#6366F1,#8B5CF6)",borderRadius:8,color:"#fff",fontSize:11,fontWeight:600,padding:"7px 11px",whiteSpace:"nowrap"}}>
+                    {analysisLoading?"Analysing...":!apiKey?"Need API Key":"Analyse"}
+                  </Btn>
+                </div>
+                {analysisLoading&&<div style={{display:"flex",gap:4,alignItems:"center"}}>{[0,1,2].map(d=><div key={d} style={{width:6,height:6,borderRadius:"50%",background:"#6366F1",animation:`pulse 1.2s ease-in-out ${d*0.2}s infinite`}}/>)}<span style={{color:C.textMid,fontSize:12,marginLeft:6}}>Reviewing your week...</span></div>}
+                {aiAnalysis&&<div style={{color:C.text,fontSize:13,lineHeight:1.7,whiteSpace:"pre-line"}}>{aiAnalysis}</div>}
+                {!aiAnalysis&&!analysisLoading&&<div style={{color:C.textDim,fontSize:12,marginTop:8}}>{apiKey?"Tap Analyse to get personalised feedback.":"Set up your API key first."}</div>}
+              </div>
+            </div>
+          )}
+
+          {/* ══ TODAY ══ */}
+          {tab===4&&(
+            <div style={{display:"flex",flexDirection:"column",gap:11}}>
+              <div style={{display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+                <div><div style={{color:C.text,fontWeight:700,fontSize:15}}>Today's Tasks</div><div style={{color:C.textMid,fontSize:11,marginTop:2}}>{new Date().toDateString()}</div></div>
+                {todos.length>0&&<div style={{background:progress===100?C.greenSoft:C.accentSoft,border:`1px solid ${progress===100?"rgba(16,185,129,0.3)":"rgba(99,102,241,0.3)"}`,borderRadius:16,padding:"3px 10px",color:progress===100?C.green:"#A5B4FC",fontSize:11,fontWeight:700}}>{progress===100?"🎉 All Done!":progress+"%"}</div>}
+              </div>
+              <SubjectPills value={todoSub} onChange={setTodoSub}/>
+              <div style={{display:"flex",gap:6}}>
+                <input value={newTodo} onChange={e=>setNewTodo(e.target.value)} onKeyDown={e=>e.key==="Enter"&&addTodo()} placeholder="Add task..."
+                  style={{flex:1,background:C.surface,border:`1px solid ${C.border}`,borderRadius:9,color:C.text,fontSize:13,padding:"9px 11px",outline:"none"}}/>
+                <Btn onClick={addTodo} style={{background:`linear-gradient(135deg,${SUBJECTS.find(s=>s.id===todoSub)?.color||"#6366F1"},${SUBJECTS.find(s=>s.id===todoSub)?.color||"#6366F1"}aa)`,borderRadius:9,color:"#fff",fontSize:18,fontWeight:700,padding:"0 14px"}}>+</Btn>
+              </div>
+              {isNight()&&todos.length>0&&(
+                <Btn onClick={()=>{setTab(0);setTimeout(()=>send("Let's do my night review for today."),100);}}
+                  style={{background:C.goldSoft,border:`1px solid rgba(245,158,11,0.3)`,borderRadius:11,padding:"11px 13px",textAlign:"left",width:"100%"}}>
+                  <div style={{color:C.gold,fontWeight:700,fontSize:13}}>🌙 Night Review Time!</div>
+                  <div style={{color:"#92400E",fontSize:12,marginTop:2}}>Tap to review your day with Arjun Sir.</div>
+                </Btn>
+              )}
+              {todos.length===0
+                ? <div style={{textAlign:"center",color:C.textDim,fontSize:13,padding:"32px 0"}}>No tasks yet. What will you study today?</div>
+                : SUBJECTS.filter(s=>todos.some(t=>t.subjectId===s.id)).map(s=>(
+                    <div key={s.id}>
+                      <div style={{color:s.color,fontSize:11,fontWeight:700,marginBottom:6}}>{s.name}</div>
+                      {todos.filter(t=>t.subjectId===s.id).map(t=>(
+                        <div key={t.id} style={{background:t.done?"rgba(16,185,129,0.05)":C.surface,border:`1px solid ${t.done?"rgba(16,185,129,0.18)":C.border}`,borderRadius:9,padding:"8px 11px",display:"flex",alignItems:"center",gap:9,marginBottom:5,transition:"all 0.2s"}}>
+                          <Btn onClick={()=>toggleTodo(t.id)} style={{width:20,height:20,borderRadius:5,border:`2px solid ${t.done?C.green:C.border}`,background:t.done?C.green:"transparent",display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0,transition:"all 0.2s"}}>
+                            {t.done&&<span style={{color:"#fff",fontSize:10,lineHeight:1}}>✓</span>}
+                          </Btn>
+                          <span style={{flex:1,color:t.done?C.textDim:C.text,fontSize:13,textDecoration:t.done?"line-through":"none"}}>{t.text}</span>
+                          <Btn onClick={()=>removeTodo(t.id)} style={{background:"none",color:C.textDim,fontSize:14,padding:"0 2px"}}>×</Btn>
+                        </div>
+                      ))}
+                    </div>
+                  ))
+              }
+            </div>
+          )}
+
+          {/* ══ ROUTINE ══ */}
+          {tab===5&&(
+            <div style={{display:"flex",flexDirection:"column",gap:12}}>
+              <div><div style={{color:C.text,fontWeight:700,fontSize:15}}>Daily Routine</div><div style={{color:C.textMid,fontSize:12,marginTop:2}}>Set once, saved forever. Arjun Sir references this every session.</div></div>
+              <Card>
+                <div style={{display:"flex",gap:7,marginBottom:8}}>
+                  <select value={newTime} onChange={e=>setNewTime(e.target.value)}
+                    style={{background:"#0F1829",border:`1px solid ${C.border}`,borderRadius:8,color:C.text,fontSize:11,padding:"8px 8px",outline:"none",cursor:"pointer"}}>
+                    {TIMES.map(t=><option key={t} value={t}>{t}</option>)}
+                  </select>
+                  <input value={newAct} onChange={e=>setNewAct(e.target.value)} onKeyDown={e=>e.key==="Enter"&&addRoutine()} placeholder="e.g. Physics – Mechanics, Sleep"
+                    style={{flex:1,background:"#0F1829",border:`1px solid ${C.border}`,borderRadius:8,color:C.text,fontSize:12,padding:"8px 10px",outline:"none"}}/>
+                </div>
+                <Btn onClick={addRoutine} style={{width:"100%",background:"linear-gradient(135deg,#6366F1,#8B5CF6)",borderRadius:8,color:"#fff",fontSize:13,fontWeight:600,padding:"9px"}}>+ Add</Btn>
+              </Card>
+              {routine.length===0
+                ? <div style={{textAlign:"center",color:C.textDim,fontSize:13,padding:"32px 0"}}>No routine yet. Add your daily schedule!</div>
+                : routine.map(r=>(
+                    <div key={r.id} style={{background:C.surface,border:`1px solid ${C.border}`,borderRadius:10,padding:"9px 12px",display:"flex",alignItems:"center",justifyContent:"space-between",gap:10}}>
+                      <div style={{display:"flex",alignItems:"center",gap:10}}>
+                        <span style={{color:C.accent,fontSize:11,fontWeight:700,minWidth:60}}>{r.time}</span>
+                        <span style={{color:C.text,fontSize:13}}>{r.activity}</span>
+                      </div>
+                      <Btn onClick={()=>removeRoutine(r.id)} style={{background:"none",color:C.textDim,fontSize:15,padding:"0 3px"}}>×</Btn>
+                    </div>
+                  ))
+              }
+            </div>
+          )}
+
+          {/* ══ PROFILE ══ */}
+          {tab===6&&(
+            <div style={{display:"flex",flexDirection:"column",gap:11}}>
+              <div style={{color:C.text,fontWeight:700,fontSize:15}}>Your Profile</div>
+              {!editingProfile
+                ? <div style={{display:"flex",flexDirection:"column",gap:8}}>
+                    {[{l:"Name",v:profile.name},{l:"Weak Subjects",v:profile.weakSubjects},{l:"Strong Subjects",v:profile.strongSubjects},{l:"Notes for Arjun Sir",v:profile.notes}].map(f=>(
+                      <Card key={f.l}>
+                        <div style={{color:C.textMid,fontSize:10,marginBottom:3}}>{f.l}</div>
+                        <div style={{color:f.v?C.text:C.textDim,fontSize:13}}>{f.v||"Not set"}</div>
+                      </Card>
+                    ))}
+                    <Btn onClick={()=>{setProfileDraft({...profile});setEditingProfile(true);}} style={{background:"linear-gradient(135deg,#6366F1,#8B5CF6)",borderRadius:9,color:"#fff",fontSize:13,fontWeight:600,padding:"11px",marginTop:3}}>Edit Profile</Btn>
+                    <Btn onClick={()=>{setApiKeyInput(apiKey);setShowApiSetup(true);}} style={{background:C.surface,border:`1px solid ${C.border}`,borderRadius:9,color:apiKey?C.green:C.gold,fontSize:13,fontWeight:600,padding:"11px"}}>
+                      {apiKey?"🔑 API Key Connected · Change":"🔑 Setup API Key for AI"}
+                    </Btn>
+                  </div>
+                : <div style={{display:"flex",flexDirection:"column",gap:9}}>
+                    {[{l:"Your Name",k:"name",p:"e.g. Ravi"},{l:"Weak Subjects",k:"weakSubjects",p:"e.g. Organic Chemistry, Calculus"},{l:"Strong Subjects",k:"strongSubjects",p:"e.g. Mechanics, Algebra"},{l:"Notes for Arjun Sir",k:"notes",p:"Anything you want him to know"}].map(f=>(
+                      <div key={f.k}>
+                        <div style={{color:C.textMid,fontSize:10,marginBottom:4}}>{f.l}</div>
+                        <input value={profileDraft[f.k]||""} onChange={e=>setProfileDraft(d=>({...d,[f.k]:e.target.value}))} placeholder={f.p}
+                          style={{width:"100%",background:"#0F1829",border:`1px solid ${C.border}`,borderRadius:8,color:C.text,fontSize:13,padding:"9px 11px",outline:"none"}}/>
+                      </div>
+                    ))}
+                    <div style={{display:"flex",gap:7}}>
+                      <Btn onClick={()=>{saveProfile({...profile,...profileDraft});setEditingProfile(false);showToast("Profile saved!");}} style={{flex:1,background:"linear-gradient(135deg,#6366F1,#8B5CF6)",borderRadius:8,color:"#fff",fontSize:13,fontWeight:600,padding:"10px"}}>Save</Btn>
+                      <Btn onClick={()=>setEditingProfile(false)} style={{flex:1,background:C.surface,border:`1px solid ${C.border}`,borderRadius:8,color:C.textMid,fontSize:13,padding:"10px"}}>Cancel</Btn>
+                    </div>
+                  </div>
+              }
+              <div style={{background:C.greenSoft,border:`1px solid rgba(16,185,129,0.2)`,borderRadius:11,padding:"11px 13px"}}>
+                <div style={{color:C.green,fontSize:12,fontWeight:600,marginBottom:3}}>💾 True Persistent Storage</div>
+                <div style={{color:C.textMid,fontSize:12,lineHeight:1.6}}>This HTML file uses your browser's localStorage — everything saves permanently on your device. Works offline. Never resets.</div>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* ── Bottom Nav ── */}
+      <div style={{position:"fixed",bottom:0,left:"50%",transform:"translateX(-50%)",width:"100%",maxWidth:760,background:"rgba(7,11,23,0.97)",backdropFilter:"blur(20px)",borderTop:`1px solid ${C.border}`,display:"flex",padding:"6px 0 8px",zIndex:100}}>
+        {TABS.map((t,i)=>(
+          <Btn key={t.label} onClick={()=>setTab(i)} style={{flex:1,background:"none",display:"flex",flexDirection:"column",alignItems:"center",gap:2,padding:"3px 0"}}>
+            <span style={{fontSize:15}}>{t.icon}</span>
+            <span style={{fontSize:8,color:tab===i?C.accent:C.textDim,fontWeight:tab===i?700:400,letterSpacing:"0.02em"}}>{t.label}</span>
+            {tab===i&&<div style={{width:14,height:2,background:C.accent,borderRadius:1}}/>}
+          </Btn>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+ReactDOM.render(React.createElement(App), document.getElementById('root'));
+</script>
+</body>
+</html>
